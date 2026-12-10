@@ -1,0 +1,171 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Operaton image
+    # (operaton/operaton on Docker Hub,
+    # the project's own image),
+    # version-pinned to the 2.2.2 tag for
+    # amd64 and arm64 (verified from the
+    # registry index), not latest. The image
+    # is bundled unmodified. Operaton is a
+    # BPMN 2.0 / DMN workflow engine with
+    # the Cockpit / Tasklist / Admin web
+    # applications and a REST API in one
+    # container on this one port. The
+    # example invoice application, the
+    # Swagger UI and wildcard CORS are NOT
+    # enabled. No external database is
+    # used: the embedded H2 database lives
+    # in the TOS data folder (upstream
+    # recommends an external database for
+    # large production use; this package
+    # is for small LAN use). Operaton is
+    # Apache-2.0 licensed; the Operaton
+    # name belongs to its respective owners
+    # (see the .lang, disclosed in all 26
+    # languages).
+    image: operaton/operaton:2.2.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is mounted at
+    # /data: it holds the H2 database
+    # (operaton-db/process-engine.mv.db:
+    # process definitions, instances,
+    # tasks, history and users) and the
+    # generated admin-password.txt /
+    # db-password.txt (see below). An empty
+    # folder is safe: first start creates
+    # everything (verified live). Keep the
+    # folder private: it holds both
+    # passwords and all workflow data.
+    # Deleting the app data folder deletes
+    # all of it.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # HTTP port only (8080 inside the
+    # container, the image's own port): the
+    # web applications and the REST API
+    # (/engine-rest/) are both served from
+    # this one port. The image's other
+    # exposed ports (8000, 9404) are not
+    # published.
+    ports:
+      - "18260:8080"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      # The image's Java launcher needs its
+      # library path spelled out on hosts
+      # without a mounted /proc; harmless
+      # elsewhere.
+      - LD_LIBRARY_PATH=/usr/lib/jvm/java-17-openjdk/lib:/usr/lib/jvm/java-17-openjdk/lib/server
+    # user: "0:0" is DELIBERATE and required
+    # for first start: the wrapper below
+    # must generate the admin and database
+    # passwords in the TOS data folder and
+    # chown that folder to the image's
+    # unprivileged user operaton
+    # (1000:1000; a TOS data folder created
+    # root-owned would otherwise be
+    # unwritable for the server); it then
+    # drops privileges with su and Operaton
+    # itself runs as uid 1000, the image's
+    # own USER. This root-start reason is
+    # disclosed in the .lang and in the
+    # listing Remarks.
+    user: "0:0"
+    # No credential is packaged. The image
+    # ships a known default admin
+    # (demo / demo) and a known default
+    # database password; this wrapper
+    # replaces BOTH on first start: it
+    # creates the admin user "admin" with a
+    # random password saved in the TOS data
+    # folder as admin-password.txt (mode
+    # 600) and points the H2 database into
+    # the data folder with a random
+    # database password saved as
+    # db-password.txt (mode 600), passed
+    # through the documented Spring /
+    # Operaton environment properties.
+    # Authentication and authorization are
+    # enabled for the web applications and
+    # the REST API, the example application
+    # and wildcard CORS are disabled, and
+    # Swagger UI is not enabled. The known
+    # default demo/demo then no longer
+    # works (verified live: no auth 401,
+    # demo/demo 401, wrong password 401,
+    # generated password 200; repeated
+    # failed logins temporarily lock the
+    # account). Do not delete or edit the
+    # password files after first start: the
+    # database keeps the created
+    # credentials, so a changed file would
+    # no longer match it. Third-party API
+    # disclosure: this package makes no
+    # third-party API calls and sends no
+    # analytics or telemetry; outbound
+    # connections happen only when a
+    # process definition you deploy itself
+    # calls external services, which is
+    # under your control. Workflow
+    # definitions can execute logic and
+    # call other systems, so treat admin
+    # access as powerful. Everything runs
+    # over plain HTTP without encryption,
+    # including the admin password --
+    # trusted LAN only, never expose it to
+    # the internet (see the .lang,
+    # disclosed in all 26 languages).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/operaton-db
+        if [ ! -s /data/admin-password.txt ]; then
+          head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/admin-password.txt
+          chmod 600 /data/admin-password.txt
+        fi
+        if [ ! -s /data/db-password.txt ]; then
+          head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/db-password.txt
+          chmod 600 /data/db-password.txt
+        fi
+        SPRING_DATASOURCE_URL='jdbc:h2:/data/operaton-db/process-engine;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE'
+        SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.h2.Driver
+        SPRING_DATASOURCE_USERNAME=operaton
+        SPRING_DATASOURCE_PASSWORD=$(cat /data/db-password.txt)
+        OPERATON_BPM_ADMINUSER_ID=admin
+        OPERATON_BPM_ADMINUSER_PASSWORD=$(cat /data/admin-password.txt)
+        OPERATON_BPM_ADMINUSER_FIRSTNAME=Admin
+        OPERATON_BPM_ADMINUSER_LASTNAME=User
+        OPERATON_BPM_AUTHORIZATION_ENABLED=true
+        OPERATON_BPM_RUN_AUTH_ENABLED=true
+        OPERATON_BPM_RUN_EXAMPLE_ENABLED=false
+        OPERATON_BPM_RUN_CORS_ENABLED=false
+        export SPRING_DATASOURCE_URL SPRING_DATASOURCE_DRIVER_CLASS_NAME SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD OPERATON_BPM_ADMINUSER_ID OPERATON_BPM_ADMINUSER_PASSWORD OPERATON_BPM_ADMINUSER_FIRSTNAME OPERATON_BPM_ADMINUSER_LASTNAME OPERATON_BPM_AUTHORIZATION_ENABLED OPERATON_BPM_RUN_AUTH_ENABLED OPERATON_BPM_RUN_EXAMPLE_ENABLED OPERATON_BPM_RUN_CORS_ENABLED
+        chown -R 1000:1000 /data
+        exec su -s /bin/sh operaton -c 'exec /operaton/operaton.sh --webapps --rest'
+    healthcheck:
+      # Authenticated HTTP probe of
+      # Operaton's own REST process
+      # definition count endpoint with the
+      # image's wget, using the generated
+      # admin password from the data folder:
+      # it answers 200 once the server is
+      # up. Proxy variables are unset first
+      # so the probe always goes directly to
+      # loopback. Verified live from a
+      # sidecar: exit 0 against the running
+      # server, exit 1 against a wrong port.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; PW=$$(cat /data/admin-password.txt); wget -q -O /dev/null --header=\"Authorization: Basic $$(printf 'admin:%s' \"$$PW\" | base64 | tr -d '\\n')\" http://127.0.0.1:8080/engine-rest/process-definition/count || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18260
+    protocol: http
